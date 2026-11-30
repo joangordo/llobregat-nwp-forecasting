@@ -51,7 +51,7 @@ CC BY 4.0), llegides en 3–4 punts per subconca i fent-ne la mitjana:
 
 | Model | Resolució | Execucions | Arxiu tal com es va emetre | Arxiu enganxat | Paper |
 |---|---|---|---|---|---|
-| ECMWF IFS HRES | 9 km | cada 6 h | des del març del 2024 | des del 2018 | **principal**: cobreix tot el hold-out amb previsions reals |
+| ECMWF IFS HRES | 9 km | 00 i 12 UTC (les úniques arxivades tal com es van emetre) | des del març del 2024 | des del 2018 | **principal**: cobreix tot el hold-out amb previsions reals |
 | Météo-France AROME France HD | 1,5 km | cada 3 h | des de l'abril del 2026 | des del novembre del 2022 | segon experiment: tempestes convectives |
 
 Dates segons la documentació d'Open-Meteo; `llobregat-nwp check-sources` les comprova i
@@ -61,7 +61,9 @@ verifica que cada subconca és dins del domini de cada model.
 
 **Sense mirar el futur.** En el moment d'emissió *t*, el model només veu l'última execució
 disponible a *t*: hora d'inicialització + latència ≤ *t* (7 h per a l'IFS, 3 h per a
-l'AROME). No s'utilitza cap execució més antiga que la latència més dos cicles. Els tests
+l'AROME). No s'utilitza cap execució més antiga que la latència més dos cicles. De l'IFS
+només hi ha arxivades tal com es van emetre les execucions de les 00 i les 12 UTC, així que
+l'experiment (i el sistema en temps real, per coherència) fa servir només aquestes dues. Els tests
 comproven que una execució posterior no pot canviar mai les variables d'un moment anterior.
 
 **Execucions tal com es van emetre vs sèrie enganxada.** L'API Historical Forecast
@@ -126,9 +128,13 @@ uv run llobregat-nwp run --set holdout                        # una vegada; desp
 uv run llobregat-nwp evaluate --set holdout
 ```
 
-O bé `scripts/run_all.sh` (`scripts\run_all.bat` a Windows). Baixar les execucions de l'IFS
-són uns quants milers de peticions: la versió gratuïta en permet 10.000 al dia, així que pot
-trigar dos dies; la descàrrega salta el que ja està desat.
+O bé `scripts/run_all.sh` (`scripts\run_all.bat` a Windows). Open-Meteo compta una petició
+de n punts com unes n crides, i la versió gratuïta en permet 10.000 al dia i 5.000 per hora.
+Amb 16 punts per execució (4 subconques) són unes 600 execucions al dia, així que les ~2.000
+execucions de l'IFS des del març del 2024 triguen 3–4 dies. La descàrrega s'espaia per no
+passar el límit horari, s'atura neta en arribar al diari i continua on era quan es torna a
+llançar; les execucions que Open-Meteo diu que no existeixen es recorden i no es tornen a
+demanar.
 
 ## Limitacions (conegudes abans dels resultats)
 

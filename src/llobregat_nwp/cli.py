@@ -47,9 +47,10 @@ def _models(cfg, names):
 # --------------------------------------------------------------------------- #
 def cmd_check_sources(args) -> None:
     from llobregat_nwp import openmeteo as om
+    from llobregat_nwp.store import basin_points
 
     cfg = _cfg(args)
-    points = om.Points.from_config(cfg.subbasins)
+    points = basin_points(cfg)
     for name in _models(cfg, args.models):
         m = cfg.models[name]
         print(f"\n{name} ({m.label})")
@@ -118,7 +119,7 @@ def cmd_archive(args) -> None:
     now = pd.Timestamp.now(tz="UTC")
     for name in _models(cfg, args.models):
         last = om.latest_usable_run(cfg.models[name], now)
-        n = store.download_runs(cfg, name, last - pd.Timedelta(days=2), last, pause_s=0.5)
+        n = store.download_runs(cfg, name, last - pd.Timedelta(days=2), last)
         print(f"{name}: {n} new runs (latest {last:%Y-%m-%d %H:%M} UTC)")
 
 
@@ -226,7 +227,12 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--models", nargs="*")
         s.add_argument("--start")
         s.add_argument("--end", default=f"{pd.Timestamp.now(tz='UTC'):%Y-%m-%d}")
-        s.add_argument("--pause", type=float, default=1.0, help="seconds between requests")
+        s.add_argument(
+            "--pause",
+            type=float,
+            default=None,
+            help="seconds between requests (default: below the hourly limit)",
+        )
     s = add("archive", cmd_archive, "latest runs (scheduled job)")
     s.add_argument("--models", nargs="*")
     add("calibrate-error", cmd_calibrate_error, "estimate the error model")

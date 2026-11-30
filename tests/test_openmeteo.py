@@ -57,3 +57,10 @@ def test_run_times_and_latest_usable_run():
     assert om.latest_usable_run(MODEL, "2024-10-01 13:00") == pd.Timestamp(
         "2024-10-01 06:00", tz="UTC"
     )
+
+
+def test_rate_limit_reasons():
+    assert om.rate_limit_wait('{"reason":"Minutely API request limit exceeded"}') == 65
+    assert 60 < om.rate_limit_wait('{"reason":"Hourly API request limit exceeded"}') <= 3660
+    assert om.rate_limit_wait('{"reason":"Daily API request limit exceeded"}') is None
+    assert om.pace_seconds(16) == pytest.approx(12.8)

@@ -71,14 +71,54 @@ class Points:
         }
 
 
+# Free tier: fewer than 10,000 calls a day, 5,000 an hour and 600 a minute. A request for
+# n locations counts as about n calls.
+CALLS_PER_HOUR = 4500  # a margin below 5,000
+
+
+class DailyLimitReached(RuntimeError):
+    """The daily quota is used up: stop and run the same command again tomorrow."""
+
+
+def rate_limit_wait(text: str) -> float | None:
+    """Seconds to wait after a 429, from Open-Meteo's reason. None: daily limit (stop)."""
+    t = text.lower()
+    if "daily" in t:
+        return None
+    if "hourly" in t:
+        now = pd.Timestamp.now(tz="UTC")
+        return (now.ceil("h") - now).total_seconds() + 60
+    return 65.0  # minutely (or unspecified)
+
+
+def pace_seconds(n_locations: int) -> float:
+    """Pause between requests that keeps a long download under the hourly limit."""
+    return n_locations * 3600 / CALLS_PER_HOUR
+
+
 def http_get(url: str, params: dict, retries: int = 4, timeout: float = 60) -> object:
-    """GET with retries and back-off (429 and 5xx are retried)."""
+    """GET with retries. 5xx and network errors: back-off. 429: wait as Open-Meteo asks,
+    or raise DailyLimitReached when the daily quota is used up."""
     import requests
 
-    for attempt in range(retries + 1):
+    waits_429 = 0
+    attempt = 0
+    while True:
         try:
             r = requests.get(url, params=params, timeout=timeout)
-            if r.status_code == 429 or r.status_code >= 500:
+            if r.status_code == 429:
+                wait = rate_limit_wait(r.text)
+                if wait is None:
+                    raise DailyLimitReached(r.text[:200])
+                waits_429 += 1
+                if waits_429 > 3:
+                    raise DailyLimitReached(
+                        f"still limited after {waits_429 - 1} waits: {r.text[:200]}"
+                    )
+                log.warning("rate limit (%s): waiting %.0f s", r.text[:80], wait)
+                time.sleep(wait)
+                continue
+            if r.status_code >= 500:
                 raise requests.HTTPError(f"{r.status_code}: {r.text[:200]}")
             if r.status_code >= 400:
                 # A client error is not retried: the request itself is wrong
@@ -88,9 +128,9 @@ def http_get(url: str, params: dict, retries: int = 4, timeout: float = 60) -> o
             if attempt == retries:
                 raise
             wait = 2**attempt * 5
+            attempt += 1
             log.warning("%s (retry in %d s)", e, wait)
             time.sleep(wait)
-    raise RuntimeError("unreachable")
 
 
 def parse_response(payload: object, points: Points, variable: str = VARIABLE) -> pd.DataFrame:

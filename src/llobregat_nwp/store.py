@@ -76,41 +76,93 @@ def stored_inits(cfg: NWPConfig, model: str) -> set[pd.Timestamp]:
     return out
 
 
+def basin_points(cfg: NWPConfig) -> om.Points:
+    """Points to download: those of the sub-basins used by the features (all if not set)."""
+    return om.Points.from_config(cfg.subbasins, cfg.features.subbasins)
+
+
+def _unavailable_file(cfg: NWPConfig, model: str) -> Path:
+    return model_dir(cfg, model) / "unavailable_runs.txt"
+
+
+def unavailable_inits(cfg: NWPConfig, model: str) -> set[pd.Timestamp]:
+    """Runs that Open-Meteo reported as not available: not requested again."""
+    f = _unavailable_file(cfg, model)
+    if not f.exists():
+        return set()
+    return {om.utc(line) for line in f.read_text(encoding="utf-8").split() if line}
+
+
+def _mark_unavailable(cfg: NWPConfig, model: str, init: pd.Timestamp) -> None:
+    f = _unavailable_file(cfg, model)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write(f"{init:%Y-%m-%dT%H:%M}\n")
+
+
 def download_runs(
     cfg: NWPConfig,
     model: str,
     start,
     end,
     get: om.Getter = om.http_get,
-    pause_s: float = 1.0,
-    flush_every: int = 40,
+    pause_s: float | None = None,
+    flush_every: int = 20,
 ) -> int:
-    """Download the runs between two dates that are not stored yet. Returns how many."""
+    """Download the runs between two dates that are not stored yet. Returns how many.
+
+    The pause between requests keeps the download under Open-Meteo's hourly limit (a request
+    for n points counts as about n calls). When the daily limit is reached the runs already
+    downloaded are saved and the function returns: run the same command again the next day.
+    """
     m = cfg.models[model]
     if m.single_runs_from is not None:
         start = max(om.utc(start), om.utc(m.single_runs_from))
-    points = om.Points.from_config(cfg.subbasins)
-    have = stored_inits(cfg, model)
-    todo = [t for t in om.run_times(m, start, end) if t not in have]
-    log.info("%s: %d runs to download", model, len(todo))
+    points = basin_points(cfg)
+    pause = om.pace_seconds(len(points.lat)) if pause_s is None else pause_s
+    skip = stored_inits(cfg, model) | unavailable_inits(cfg, model)
+    todo = [t for t in om.run_times(m, start, end) if t not in skip]
+    log.info(
+        "%s: %d runs to download, %d points per request, one every %.1f s (about %.1f h; "
+        "the free tier allows about %d runs a day)",
+        model,
+        len(todo),
+        len(points.lat),
+        pause,
+        len(todo) * pause / 3600,
+        int(9500 / max(len(points.lat), 1)),
+    )
     batch: dict[pd.Timestamp, pd.DataFrame] = {}
     done = 0
-    for i, init in enumerate(todo, 1):
-        try:
-            batch[init] = om.single_run(m, init, points, get)
-        except ValueError as e:  # run not archived (e.g. a missing cycle): keep going
-            log.warning("%s %s: %s", model, init, e)
-            continue
-        if len(batch) >= flush_every or i == len(todo):
+    try:
+        for i, init in enumerate(todo, 1):
+            try:
+                batch[init] = om.single_run(m, init, points, get)
+            except ValueError as e:  # run not archived (e.g. a missing cycle): skip for good
+                log.warning("%s %s: %s", model, init, e)
+                # Not archived. Recent runs may still be on their way: only older ones are
+                # remembered as unavailable
+                recent = pd.Timestamp.now(tz="UTC") - init < pd.Timedelta(days=2)
+                if "not available" in str(e) and not recent:
+                    _mark_unavailable(cfg, model, init)
+                continue
+            if len(batch) >= flush_every:
+                save_runs(cfg, model, batch)
+                done += len(batch)
+                batch = {}
+                log.info("%s: %d / %d (up to %s)", model, i, len(todo), f"{init:%Y-%m-%d %H:%M}")
+            if pause and i < len(todo):
+                time.sleep(pause)
+    except om.DailyLimitReached as e:
+        log.warning(
+            "Daily limit of Open-Meteo reached (%s). Saved so far; run the same "
+            "command again tomorrow and it will continue.",
+            e,
+        )
+    finally:
+        if batch:
             save_runs(cfg, model, batch)
             done += len(batch)
-            log.info("%s: %d / %d", model, i, len(todo))
-            batch = {}
-        if pause_s:
-            time.sleep(pause_s)
-    if batch:
-        save_runs(cfg, model, batch)
-        done += len(batch)
     return done
 
 
@@ -126,13 +178,18 @@ def load_stitched(cfg: NWPConfig, model: str) -> pd.DataFrame:
 
 
 def download_stitched(
-    cfg: NWPConfig, model: str, start, end, get: om.Getter = om.http_get, pause_s: float = 1.0
+    cfg: NWPConfig,
+    model: str,
+    start,
+    end,
+    get: om.Getter = om.http_get,
+    pause_s: float | None = None,
 ) -> int:
     """Download the continuous series year by year (a year already stored is skipped)."""
     m = cfg.models[model]
     if m.stitched_from is not None:
         start = max(pd.Timestamp(start), pd.Timestamp(m.stitched_from))
-    points = om.Points.from_config(cfg.subbasins)
+    points = basin_points(cfg)
     out_dir = model_dir(cfg, model) / "stitched"
     out_dir.mkdir(parents=True, exist_ok=True)
     today = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()
@@ -144,10 +201,14 @@ def download_stitched(
         complete = e < today - pd.Timedelta(days=3)
         if f.exists() and complete:
             continue
-        df = om.stitched(m, s, e, points, get)
+        try:
+            df = om.stitched(m, s, e, points, get)
+        except om.DailyLimitReached as err:
+            log.warning("Daily limit reached (%s): run the same command again tomorrow", err)
+            break
         df.to_parquet(f)
         n += 1
         log.info("%s stitched %d: %d hours", model, year, len(df))
-        if pause_s:
-            time.sleep(pause_s)
+        # A year of hourly data for every point weighs many calls: leave room between years
+        time.sleep(10.0 if pause_s is None else pause_s)
     return n

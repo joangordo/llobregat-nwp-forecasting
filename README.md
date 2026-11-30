@@ -52,7 +52,7 @@ CC BY 4.0), read at 3–4 points per sub-basin and averaged:
 
 | Model | Resolution | Runs | Archived as issued | Stitched archive | Role |
 |---|---|---|---|---|---|
-| ECMWF IFS HRES | 9 km | every 6 h | from March 2024 | from 2018 | **main**: covers the whole hold-out with real forecasts |
+| ECMWF IFS HRES | 9 km | 00 and 12 UTC (the only ones archived as issued) | from March 2024 | from 2018 | **main**: covers the whole hold-out with real forecasts |
 | Météo-France AROME France HD | 1.5 km | every 3 h | from April 2026 | from November 2022 | second experiment: convective storms |
 
 Dates as documented by Open-Meteo; `llobregat-nwp check-sources` confirms them and checks
@@ -62,7 +62,8 @@ that every sub-basin is inside each model's domain.
 
 **No look-ahead.** At issue time *t* the model only sees the latest run that was available
 at *t*: initialisation time + latency ≤ *t* (7 h for IFS, 3 h for AROME). A run older than
-latency + two cycles is not used. Tests check that a later run can never change the
+latency + two cycles is not used. For IFS only the 00 and 12 UTC runs are archived as
+issued, so the experiment (and the live system, to match it) uses those two. Tests check that a later run can never change the
 features of an earlier time.
 
 **Runs as issued vs stitched.** Open-Meteo's Historical Forecast API stitches the first hours
@@ -106,7 +107,7 @@ With the reference project next to this one and its dataset built
 ```bash
 uv run llobregat-nwp check-sources
 uv run llobregat-nwp download-stitched --models ecmwf_ifs     # ~9 requests
-uv run llobregat-nwp download-runs --models ecmwf_ifs         # ~4 runs/day since March 2024, resumable
+uv run llobregat-nwp download-runs --models ecmwf_ifs         # 2 runs/day since March 2024, resumable
 uv run llobregat-nwp calibrate-error
 uv run llobregat-nwp run --set cv
 uv run llobregat-nwp evaluate --set cv
@@ -115,9 +116,12 @@ uv run llobregat-nwp run --set holdout                        # once; locked aft
 uv run llobregat-nwp evaluate --set holdout
 ```
 
-Or `scripts/run_all.sh` (`scripts\run_all.bat` on Windows). Downloading the IFS runs takes
-a few thousand requests: the free tier allows 10,000 a day, so it may need two days; the
-download skips what is already stored.
+Or `scripts/run_all.sh` (`scripts\run_all.bat` on Windows). Open-Meteo counts a request for
+n points as about n calls, and the free tier allows 10,000 calls a day and 5,000 an hour. With
+16 points per run (4 sub-basins) that is about 600 runs a day, so the ~2,000 IFS runs since
+March 2024 take 3–4 days. The download paces itself below the hourly limit, stops cleanly at
+the daily one and continues where it stopped when run again; runs that Open-Meteo reports
+as not available are remembered and not requested again.
 
 ## Repository layout
 

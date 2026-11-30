@@ -14,6 +14,9 @@ def test_the_shipped_config_is_valid():
     assert cfg.root == ROOT
     assert cfg.horizons_h == [1, 3, 6, 12, 24]
     assert cfg.training_input == "perturbed_obs"
+    # Only the 00 and 12 UTC IFS runs are archived as issued
+    assert cfg.models["ecmwf_ifs"].run_every_h == 12
+    assert cfg.features.subbasins == ["alt_llobregat", "cardener", "anoia", "baix_llobregat"]
 
 
 def test_the_error_model_cannot_be_calibrated_on_the_holdout(source, cfg):
