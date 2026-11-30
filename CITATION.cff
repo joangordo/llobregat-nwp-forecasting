@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Llobregat NWP forecasting: streamflow forecasts with and without a rainfall forecast"
+authors:
+  - family-names: "Gordó Guardia"
+    given-names: "Joan"
+    affiliation: "Universitat de Barcelona"
+version: "0.1.0"
+license: MIT
+repository-code: "https://github.com/joangordo/llobregat-nwp-forecasting"
+keywords:
+  - hydrology
+  - streamflow forecasting
+  - flood forecasting
+  - numerical weather prediction
+  - quantitative precipitation forecast
+  - ECMWF IFS
+  - AROME
+  - LightGBM
+  - Llobregat

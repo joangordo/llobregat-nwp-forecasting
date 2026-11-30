@@ -1,0 +1,50 @@
+[project]
+name = "llobregat-nwp-forecasting"
+version = "0.1.0"
+description = "Does a rainfall forecast improve streamflow forecasts for the Llobregat River? The reference model with and without numerical weather prediction rainfall"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Joan Gordó Guardia" }]
+requires-python = ">=3.12"
+dependencies = [
+    # Same dataset, folds, hold-out, features, models and metrics as the reference project
+    "llobregat-flood-forecasting[models] @ git+https://github.com/joangordo/llobregat-flood-forecasting@v1.0.0",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=16",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "requests>=2.32",
+    "lightgbm>=4.3",
+    "scikit-learn>=1.5",
+    "matplotlib>=3.8",
+]
+
+[project.scripts]
+llobregat-nwp = "llobregat_nwp.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.2", "ruff>=0.5", "pre-commit>=3.7"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llobregat_nwp"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # allow non-ASCII characters (·, −, ×) in text
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,57 @@
+# Hourly archive of the forecast runs (ECMWF IFS and AROME HD) over the Llobregat basin.
+#
+# Open-Meteo already keeps the runs as issued (Single Runs API), so this is a backup that
+# makes the experiment reproducible even if that archive changes. The runs are stored in the
+# `nwp-archive` branch (one Parquet file per model and month), rewritten as a single commit
+# on every run so that its history does not grow.
+
+name: Archive forecasts
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: uv sync --no-dev
+      - name: Restore the archive branch
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin nwp-archive >/dev/null; then
+            git fetch --depth 1 origin nwp-archive
+            git worktree add store FETCH_HEAD
+            git -C store switch -c nwp-archive
+          else
+            git worktree add --orphan -b nwp-archive store
+          fi
+          mkdir -p data
+          ln -s "$PWD/store" data/nwp
+      - name: Download the latest runs
+        run: uv run llobregat-nwp archive
+      - name: Save the archive branch
+        run: |
+          cd store
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          msg="nwp: $(date -u +%Y-%m-%dT%H:%MZ)"
+          if git rev-parse --verify -q HEAD >/dev/null; then
+            git commit -q --amend -m "$msg"
+          else
+            git commit -q -m "$msg"
+          fi
+          git push -q --force origin nwp-archive

@@ -1,0 +1,95 @@
+# Llobregat at Sant Joan Despí: the reference model with and without a rainfall forecast.
+#
+# Paths are relative to the repository root. The reference project is expected next to this
+# one (../llobregat-flood-forecasting) with its processed dataset already built
+# (uv run llobregat build-dataset --variant long, and analyse-features for the feature list).
+
+source:
+  project_dir: ../llobregat-flood-forecasting
+  station_config: configs/stations/sant_joan_despi.yaml
+  variant: long              # the published system (2000-2026, 9 ACA rain gauges)
+  processed: data/processed
+
+outputs: outputs
+nwp_dir: data/nwp
+
+horizons_h: [1, 3, 6, 12, 24]   # the published horizons of the reference project
+
+# Grid points per sub-basin (latitude, longitude). The forecast rain of a sub-basin is the
+# mean of its points. The points are spread by hand over each sub-basin and the areas are
+# approximate: refine them with the ACA sub-basin polygons if needed. Names match the
+# sub-basins of the reference project (rain_sb_<name>_* columns).
+subbasins:
+  alt_llobregat:              # Berguedà, upstream of Balsareny (la Baells)
+    area_km2: 900
+    points: [[42.28, 1.98], [42.22, 1.88], [42.14, 1.83], [42.08, 1.92]]
+  cardener:                   # Solsonès and Bages (la Llosa del Cavall, Sant Ponç, Súria)
+    area_km2: 1350
+    points: [[42.13, 1.60], [42.01, 1.58], [41.92, 1.68], [41.84, 1.76]]
+  llobregat_mitja:            # Balsareny to Castellbell, with the Gavarresa
+    area_km2: 1000
+    points: [[41.98, 1.98], [41.86, 1.88], [41.74, 1.85], [41.63, 1.87]]
+  anoia:
+    area_km2: 925
+    points: [[41.71, 1.52], [41.59, 1.62], [41.50, 1.69], [41.43, 1.79]]
+  baix_llobregat:             # Castellbell to Sant Joan Despí
+    area_km2: 500
+    points: [[41.56, 1.86], [41.48, 1.92], [41.41, 2.00], [41.37, 2.05]]
+  riera_de_rubi:
+    area_km2: 120
+    points: [[41.56, 2.00], [41.49, 2.03], [41.45, 2.01]]
+
+# Dates of the archives as documented by Open-Meteo (November 2026); confirm them with
+# `uv run llobregat-nwp check-sources` before downloading.
+models:
+  ecmwf_ifs:
+    openmeteo: ecmwf_ifs
+    label: ECMWF IFS HRES 9 km
+    run_every_h: 6
+    latency_h: 7                # conservative: ECMWF open data are complete ~6-7 h after the run
+    download_hours: 48
+    single_runs_from: "2024-03-14T00:00"
+    stitched_from: "2018-01-01"
+  arome_hd:
+    openmeteo: meteofrance_arome_france_hd
+    label: Météo-France AROME France HD 1.5 km
+    run_every_h: 3
+    latency_h: 3
+    download_hours: 42
+    single_runs_from: "2026-04-02T00:00"
+    stitched_from: "2022-11-13"
+
+main_model: ecmwf_ifs
+
+features:
+  windows_h: [1, 3, 6, 12, 24]   # rain expected in (t, t + w]; a model for horizon h uses w <= h
+  per_subbasin: true
+  basin_max_intensity: true
+  subbasins: null                # null: every sub-basin with observed rain in the dataset
+
+# How the rain model sees the future rain when it is trained (see README, "Design"):
+#   perturbed_obs  observed gauge rain with a forecast-like error (default: the whole
+#                  2001-2023 record can be used, as in the model without rain)
+#   obs            observed gauge rain without error (this is the oracle model)
+#   nwp            the archived forecasts themselves (stitched; only from 2018)
+training_input: perturbed_obs
+
+# Forecast rain is rescaled to the gauges with a factor per sub-basin, fitted on the
+# training years of each fold (stitched forecasts against the gauges)
+bias_correction: scaling
+
+error_model:
+  shift_sd_h: 2.0
+  log_amp_sd: 0.6
+  smooth_h: 3.0
+  seed: 0
+  calibrate_start: "2024-03-14"   # first IFS run archived as issued
+  calibrate_end: "2024-09-30"     # last day before the hold-out (October 2024)
+
+keep_future_rain: true
+max_rounds: 3000
+
+evaluation:
+  n_boot: 1000
+  seed: 0
+  level: 0.95
