@@ -32,6 +32,7 @@ canvien les entrades:
 | **Amb pluja** | pluja observada amb un error de tipus previsió | la **previsió real tal com es va emetre** | què aporta una previsió real (**el resultat principal**) |
 | Amb pluja, entrada observada | el mateix model | pluja observada | quant es perd per l'error de la previsió |
 | Oracle | pluja observada | pluja observada | el màxim que podria aportar una previsió (cota superior) |
+| Entrenat net, entrada prevista | pluja observada | la previsió real | l'altra manera d'entrenar el model amb pluja |
 
 Els números clau són la **diferència amb pluja − sense pluja** a cada horitzó, amb un
 interval bootstrap per blocs del 95 % (blocs = mesos) i el test de Diebold–Mariano, la
@@ -93,9 +94,25 @@ del 2018).
 **Variables.** Per a cada subconca amb pluviòmetres (alt Llobregat, Cardener, Anoia, baix
 Llobregat), la pluja prevista a (t, t + w] per a w = 1, 3, 6, 12 i 24 h, el mateix per a
 tota la conca, i la pluja màxima de 30 min de la conca. Un model per a l'horitzó h fa servir
-finestres fins a h: la pluja posterior a t + h no pot canviar el cabal a t + h. La selecció
-de fonts pot descartar qualsevol font de la referència, però mai la pluja futura, perquè la
-comparació mesuri què aporta la previsió.
+finestres fins a h: la pluja posterior a t + h no pot canviar el cabal a t + h. La pluja
+futura passa per la mateixa selecció de fonts que la resta (amb els anys de validació
+interna): on no ajuda, es treu del LightGBM i del Ridge i el model torna a ser el de sense
+pluja. El resum diu en quants folds s'ha mantingut a cada horitzó.
+
+**Detalls de l'avaluació.** Un episodi d'avís comença quan el cabal supera el llindar
+després d'estar-hi almenys 24 h per sota (si torna a pujar després d'una baixada curta, és
+el mateix episodi). El bootstrap fa servir blocs mensuals per a tot el registre i setmanals
+per al subconjunt amb previsions reals, que només abasta uns mesos. A la validació creuada,
+les files amb previsió real (març–setembre 2024) són també la finestra on es calibra
+l'error, i per tant no són independents; el resum ho indica.
+
+**Validació creuada, primera execució (desembre 2026).** Amb la pluja futura sempre
+inclosa, el model amb pluja millorava a +12 h i +24 h (ΔNSE +0,04 i +0,09; error en cabals
+alts −7 i −12 m³/s), però empitjorava a +3 h. L'error calibrat va quedar al límit de la
+graella (error de temps de 6 h): les execucions de l'IFS de les 00/12 UTC, usades 7–19 h
+després d'iniciar-se, gairebé no encerten la pluja de les 3–6 h següents a la conca. D'aquí
+la selecció de la pluja futura i la graella de calibratge més àmplia (temps i suavitzat
+fins a 12 h).
 
 ## Diferències respecte del TFG i de la referència
 

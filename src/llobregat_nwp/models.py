@@ -9,9 +9,11 @@ Exactly the reference procedure (llobregat.probabilistic.fit_models, without the
   4. Ridge on the absolute change, penalty chosen on the inner validation, all features.
   5. Forecast = mean of LightGBM and Ridge.
 
-The future rain forms its own groups (one per sub-basin and one for the basin). With
-`keep_future_rain` they are always kept, so the model with rain really uses the forecast
-and the comparison measures what the forecast adds.
+The future rain forms its own groups (one per sub-basin and one for the basin) and goes
+through the same selection: a future-rain group that does not help on the inner validation
+years is dropped from LightGBM AND from Ridge, so at short lead times, where the forecast
+is mostly noise, the model with rain can fall back to the model without rain. With
+`keep_future_rain` they are always kept instead.
 """
 
 from __future__ import annotations
@@ -84,7 +86,18 @@ def fit_point(
         kept |= {k for k in groups if k.startswith(FUTURE_RAIN_GROUP)}
     cols = [c for c in feats if group_of(c) in kept]
     lgbm = LGBMForecaster(params=params).fit(X.loc[tr, cols], y[tr], q[tr], rounds=g.best_iteration)
+    # Ridge uses every reference feature (as the reference) and only the kept future rain
+    ridge_cols = [
+        c for c in feats if not group_of(c).startswith(FUTURE_RAIN_GROUP) or group_of(c) in kept
+    ]
+    Xr = X[ridge_cols]
     ridge = RidgeForecaster(transform="delta")
-    ridge.tune(X[itr], y[itr], q[itr], X[iv], y[iv], q[iv]).fit(X[tr], y[tr], q[tr])
+    ridge.tune(Xr[itr], y[itr], q[itr], Xr[iv], y[iv], q[iv]).fit(Xr[tr], y[tr], q[tr])
     imp = imp.assign(kept=imp["group"].isin(kept))
-    return PointModel(lgbm, ridge, cols, feats, imp)
+    return PointModel(lgbm, ridge, cols, ridge_cols, imp)
+
+
+def uses_future_rain(model: PointModel) -> bool:
+    return any(
+        group_of(c).startswith(FUTURE_RAIN_GROUP) for c in model.lgbm_cols + model.ridge_cols
+    )

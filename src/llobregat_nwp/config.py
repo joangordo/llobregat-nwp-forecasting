@@ -98,7 +98,7 @@ class NWPConfig(BaseModel):
     training_input: TrainingInput = "perturbed_obs"
     bias_correction: Literal["none", "scaling"] = "scaling"
     error_model: ErrorModel = Field(default_factory=ErrorModel)
-    keep_future_rain: bool = True  # source selection may not drop the future rain
+    keep_future_rain: bool = False  # True: source selection may not drop the future rain
     max_rounds: int = Field(3000, ge=10)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     root: Path = Field(default=Path("."), exclude=True)

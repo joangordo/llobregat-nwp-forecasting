@@ -6,8 +6,10 @@ Arms (same folds, same training years, same procedure; only the inputs change):
   rain      + future rain. Trained on `training_input` (by default the observed rain with a
             forecast-like error), tested with the REAL forecast as issued ("nwp") and,
             to separate model and forecast error, with the observed rain ("obs")
-  oracle    + future rain, trained and tested on the observed rain: the most a rainfall
-            forecast could add (an upper bound, not an operational result)
+  oracle    + future rain, trained on the observed rain without error. Tested on the observed
+            rain ("obs"): the most a rainfall forecast could add (an upper bound, not an
+            operational result); and with the real forecast ("nwp"): the alternative way of
+            training, to compare with the forecast-like error of the rain arm
 
 All arms of a fold and horizon are scored on exactly the same rows: test rows with the
 current and future flow observed and with every input available.
@@ -43,7 +45,7 @@ from llobregat_nwp.future_rain import (
     run_features,
     series_features,
 )
-from llobregat_nwp.models import fit_point
+from llobregat_nwp.models import fit_point, uses_future_rain
 
 log = logging.getLogger("experiment")
 
@@ -177,7 +179,7 @@ def run_fold(
         arms = {
             "no_rain": (None, [("none", None)]),
             "rain": (cfg.training_input, [("nwp", nwp_test), ("obs", inp.obs)]),
-            "oracle": ("obs", [("obs", inp.obs)]),
+            "oracle": ("obs", [("obs", inp.obs), ("nwp", nwp_test)]),
         }
         for arm, (train_kind, tests) in arms.items():
             t0 = time.perf_counter()
@@ -197,14 +199,18 @@ def run_fold(
                 )
                 p = model.predict(Xt, q_rows)
                 preds.append(base.assign(arm=arm, input=name, **p))
-            imps.append(model.importance.assign(fold=fold.name, h=h, arm=arm))
+            used = uses_future_rain(model)
+            imps.append(
+                model.importance.assign(fold=fold.name, h=h, arm=arm, uses_future_rain=used)
+            )
             log.info(
-                "%s %g h %s: %d rows, %d columns kept (%.0f s)",
+                "%s %g h %s: %d rows, %d columns kept, future rain %s (%.0f s)",
                 fold.name,
                 h,
                 arm,
                 n,
                 len(model.lgbm_cols),
+                "used" if used else "dropped",
                 time.perf_counter() - t0,
             )
     info = {
@@ -337,6 +343,7 @@ def calibrate_error_model(src: Source, cfg: NWPConfig, fc: Forecasts) -> dict:
         "params": cal.params.model_dump(),
         "target": cal.target,
         "achieved": cal.achieved,
+        "at_grid_edge": cal.at_edge,
         "scale": scale,
         "window": [em.calibrate_start, em.calibrate_end],
         "rows_with_forecast": int(nwp[spec.names[0]].notna().sum()),

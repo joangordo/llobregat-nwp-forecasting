@@ -5,13 +5,14 @@ persistence index, RMSE on high flows (above the training p95 of the fold), warn
 FAR, CSI at the training p99) and the median peak error and timing.
 
 Paired comparison on exactly the same rows:
-  ΔNSE and ΔRMSE_high with a 95 % block-bootstrap interval (blocks = calendar months, so the
-  dependence within a storm is kept), the Diebold-Mariano test on the squared errors, and
-  the share of the oracle gain recovered: (rain·nwp − no_rain) / (oracle − no_rain).
+  ΔNSE and ΔRMSE_high with a 95 % block-bootstrap interval (blocks = calendar months, or ISO
+  weeks for the short as-issued subset, so the dependence within a storm is kept), the
+  Diebold-Mariano test on the squared errors, and the share of the oracle gain recovered:
+  (model with the forecast − no_rain) / (oracle − no_rain).
 
-Warning lead time: for every episode in which the flow crosses the warning threshold, the
-longest horizon h such that the forecast issued about h hours before the crossing (between
-h + 1 h and h before) already exceeded the threshold.
+Warning lead time: for every episode in which the flow crosses the warning threshold after
+at least 24 h below it, the longest horizon h such that the forecast issued about h hours
+before the crossing (between h + 1 h and h before) already exceeded the threshold.
 """
 
 from __future__ import annotations
@@ -31,12 +32,21 @@ LABELS = {
     ("rain", "nwp"): "With forecast rain",
     ("rain", "obs"): "With rain, observed input",
     ("oracle", "obs"): "Oracle (observed future rain)",
+    ("oracle", "nwp"): "Clean-trained, forecast input",
 }
+# Models that receive the real forecast: the two ways of training the rain model
+FORECAST_INPUT = (("rain", "nwp"), ("oracle", "nwp"))
 COMPARISONS = (
     (("rain", "nwp"), ("no_rain", "none")),
+    (("oracle", "nwp"), ("no_rain", "none")),
     (("rain", "obs"), ("no_rain", "none")),
     (("oracle", "obs"), ("no_rain", "none")),
 )
+# Bootstrap blocks: calendar months for the whole record; ISO weeks for the as-issued rows,
+# which span only a few months (too few monthly blocks for a stable interval)
+BLOCKS = {"all": ("month", "%Y-%m"), "as_issued": ("week", "%G-W%V")}
+# A new warning episode needs the flow below the threshold for this long before it
+EPISODE_SEPARATION_H = 24.0
 
 
 def label(arm: str, inp: str) -> str:
@@ -118,18 +128,19 @@ def compare(
 
     rows = []
     for subset, df in _subsets(pred).items():
+        block_name, block_fmt = BLOCKS.get(subset, BLOCKS["all"])
         for h in sorted(df["h"].unique()):
             for a, b in COMPARISONS:
                 m = _pair(df, a, b, h)
                 if len(m) < 50:
                     continue
-                months = m.index.strftime("%Y-%m").to_numpy()
+                blocks = m.index.strftime(block_fmt).to_numpy()
                 d_nse = block_bootstrap_diff(
                     nse,
                     m["obs"],
                     m["pred_a"],
                     m["pred_b"],
-                    months,
+                    blocks,
                     n_boot=n_boot,
                     seed=seed,
                     level=level,
@@ -141,6 +152,8 @@ def compare(
                     "a": label(*a),
                     "b": label(*b),
                     "n": len(m),
+                    "block": block_name,
+                    "n_blocks": int(pd.Series(blocks).nunique()),
                     "nse_a": nse(m["obs"], m["pred_a"]),
                     "nse_b": nse(m["obs"], m["pred_b"]),
                     "d_nse": d_nse["diff"],
@@ -154,7 +167,7 @@ def compare(
                         mh["obs"],
                         mh["pred_a"],
                         mh["pred_b"],
-                        months[high],
+                        blocks[high],
                         n_boot=n_boot,
                         seed=seed,
                         level=level,
@@ -184,40 +197,63 @@ MIN_ORACLE_GAIN_RMSE = 0.01  # relative reduction of RMSE_high
 
 
 def _oracle_share(cmp: pd.DataFrame) -> pd.DataFrame:
-    """Share of the oracle gain that the real forecast recovers (NSE and RMSE_high).
+    """Share of the oracle gain recovered by each model that receives the real forecast.
 
     Left empty where the oracle itself gains (almost) nothing.
     """
     if cmp.empty:
         return cmp
-    real, oracle = label("rain", "nwp"), label("oracle", "obs")
+    oracle = label("oracle", "obs")
+    reals = {label(*k) for k in FORECAST_INPUT}
     out = cmp.copy()
     out["oracle_share_nse"] = np.nan
     out["oracle_share_rmse_high"] = np.nan
     for (_subset, _h), g in cmp.groupby(["subset", "h"]):
-        r, o = g[g["a"] == real], g[g["a"] == oracle]
-        if r.empty or o.empty:
+        o = g[g["a"] == oracle]
+        if o.empty:
             continue
-        i = r.index[0]
         on = o["d_nse"].iloc[0]
-        if on > MIN_ORACLE_GAIN_NSE:
-            out.loc[i, "oracle_share_nse"] = r["d_nse"].iloc[0] / on
-        if "d_rmse_high" in g and pd.notna(o["d_rmse_high"].iloc[0]):
-            orr = o["d_rmse_high"].iloc[0]
-            if -orr > MIN_ORACLE_GAIN_RMSE * o["rmse_high_b"].iloc[0]:
-                out.loc[i, "oracle_share_rmse_high"] = r["d_rmse_high"].iloc[0] / orr
+        orr = o["d_rmse_high"].iloc[0] if "d_rmse_high" in g else np.nan
+        for i, r in g[g["a"].isin(reals)].iterrows():
+            if on > MIN_ORACLE_GAIN_NSE:
+                out.loc[i, "oracle_share_nse"] = r["d_nse"] / on
+            if pd.notna(orr) and -orr > MIN_ORACLE_GAIN_RMSE * o["rmse_high_b"].iloc[0]:
+                out.loc[i, "oracle_share_rmse_high"] = r["d_rmse_high"] / orr
     return out
 
 
 # --------------------------------------------------------------------------- #
 # Warning lead time
 # --------------------------------------------------------------------------- #
+def episode_starts(
+    obs: pd.Series, threshold: float, step_h: float, separation_h: float = EPISODE_SEPARATION_H
+) -> list[pd.Timestamp]:
+    """Times at which the flow crosses the threshold after at least `separation_h` below it.
+
+    obs: observed flow on a regular grid (NaN allowed). A crossing right after a short dip
+    below the threshold belongs to the same episode (it would be "warned" trivially). The
+    first crossing of the series counts only if the series shows the flow below the
+    threshold for `separation_h` before it.
+    """
+    from llobregat.metrics import find_runs
+
+    above = (obs > threshold).fillna(False).to_numpy()
+    below = (obs <= threshold).to_numpy()
+    sep = max(1, round(separation_h / step_h))
+    starts = []
+    prev_end = None
+    for s, e in find_runs(above):
+        ok = s >= sep and below[s - sep : s].all() if prev_end is None else s - prev_end - 1 >= sep
+        if ok:
+            starts.append(obs.index[s])
+        prev_end = e
+    return starts
+
+
 def lead_times(
     pred: pd.DataFrame, folds: dict[str, dict], step_h: float, tolerance_h: float = 1.0
 ) -> pd.DataFrame:
     """One row per episode and arm/input: longest horizon at which the crossing was warned."""
-    from llobregat.metrics import find_runs
-
     rows = []
     for f, df in pred.groupby("fold"):
         thr = folds[f]["warning"]
@@ -225,8 +261,7 @@ def lead_times(
         obs = pd.Series(df["obs"].to_numpy(), index=target_t)
         obs = obs[~obs.index.duplicated()].sort_index()
         grid = pd.date_range(obs.index.min(), obs.index.max(), freq=pd.Timedelta(hours=step_h))
-        o = obs.reindex(grid)
-        crossings = [grid[s] for s, _ in find_runs((o > thr).fillna(False).to_numpy())]
+        crossings = episode_starts(obs.reindex(grid), thr, step_h)
         for (arm, inp), g in df.groupby(KEY):
             for T in crossings:
                 warned = []
@@ -272,6 +307,24 @@ def run(out_dir: Path, step_h: float, n_boot: int, seed: int = 0, level: float =
     pred = pd.read_parquet(out_dir / "predictions.parquet")
     meta = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
     folds = {f["fold"]: f for f in meta["folds"]}
+    issued = pred.index[pred["quality"] == "as_issued"]
+    if len(issued):
+        meta["as_issued_span"] = [str(issued.min()), str(issued.max())]
+    imp_file = out_dir / "importance.csv"
+    if imp_file.exists():
+        imp = pd.read_csv(imp_file)
+        if "uses_future_rain" in imp:
+            u = (
+                imp[imp["arm"] != "no_rain"]
+                .drop_duplicates(["fold", "h", "arm"])
+                .groupby(["arm", "h"])["uses_future_rain"]
+                .mean()
+                .unstack("h")
+            )
+            meta["uses_future_rain"] = {
+                "horizons": [f"{h:g}" for h in u.columns],
+                "share": {arm: u.loc[arm].tolist() for arm in u.index},
+            }
     sc = scores(pred, folds, step_h)
     cmp = compare(pred, folds, step_h, n_boot, seed, level)
     lt = lead_times(pred, folds, step_h)
@@ -310,10 +363,20 @@ def summary_text(sc: pd.DataFrame, cmp: pd.DataFrame, ls: pd.DataFrame, meta: di
             v = s[s["label"] == lab].set_index("h")["nse"]
             lines.append(f"| {lab} | " + " | ".join(_fmt(v.get(h)) for h in hs) + " |")
         lines.append("")
-        c = cmp[(cmp["subset"] == subset) & (cmp["a"] == label("rain", "nwp"))]
-        if len(c):
+        if subset == "as_issued" and _overlaps_calibration(sc, meta):
             lines += [
-                "With forecast rain − without rain (95 % block-bootstrap interval):",
+                "> These rows fall in the window used to calibrate the error model: they are",
+                "> not independent of the training of the rain model.",
+                "",
+            ]
+        for key in FORECAST_INPUT:
+            c = cmp[(cmp["subset"] == subset) & (cmp["a"] == label(*key))]
+            if c.empty:
+                continue
+            nb = int(c["n_blocks"].min()) if "n_blocks" in c else 0
+            lines += [
+                f"{label(*key)} − without rain (95 % interval, bootstrap by {c['block'].iloc[0]}"
+                f", {nb} blocks):",
                 "",
                 "| | ΔNSE | ΔRMSE high flows (m³/s) | DM p | share of oracle gain |",
                 "|---|---|---|---|---|",
@@ -333,6 +396,20 @@ def summary_text(sc: pd.DataFrame, cmp: pd.DataFrame, ls: pd.DataFrame, meta: di
                     f"{_fmt(r.get('oracle_share_nse'), 2)} |"
                 )
             lines.append("")
+    if "uses_future_rain" in meta:
+        u = meta["uses_future_rain"]
+        lines += [
+            "## Future rain kept by the source selection (share of folds)",
+            "",
+            "| | " + " | ".join(f"+{h} h" for h in u["horizons"]) + " |",
+            "|---|" + "---|" * len(u["horizons"]),
+        ]
+        for arm, vals in u["share"].items():
+            name = {"rain": "Trained with forecast-like error", "oracle": "Clean-trained"}.get(
+                arm, arm
+            )
+            lines.append(f"| {name} | " + " | ".join(f"{v:.0%}" for v in vals) + " |")
+        lines.append("")
     if len(ls):
         lines += [
             "## Warning lead time (episodes above the warning threshold)",
@@ -347,3 +424,15 @@ def summary_text(sc: pd.DataFrame, cmp: pd.DataFrame, ls: pd.DataFrame, meta: di
             )
         lines.append("")
     return "\n".join(lines)
+
+
+def _overlaps_calibration(sc: pd.DataFrame, meta: dict) -> bool:
+    """True if the as-issued rows of this set lie in the error-model calibration window."""
+    em = meta.get("error_model") or {}
+    if "calibrate_end" not in em or "as_issued_span" not in meta:
+        return False
+    first, last = (pd.Timestamp(x) for x in meta["as_issued_span"])
+    c0 = pd.Timestamp(em["calibrate_start"], tz="UTC")
+    c1 = pd.Timestamp(em["calibrate_end"], tz="UTC") + pd.Timedelta(days=1)
+    overlap = (min(last, c1) - max(first, c0)) / (last - first) if last > first else 0
+    return overlap > 0.5

@@ -51,6 +51,24 @@ def test_calibration_recovers_a_known_error():
     )
     assert cal.params.shift_sd_h == pytest.approx(3, abs=2)
     assert cal.params.log_amp_sd == pytest.approx(0.8, abs=0.4)
+    assert cal.at_edge == []
+
+
+def test_calibration_flags_an_optimum_at_the_top_of_the_grid():
+    r = rain(n=12000)
+    truth = ErrorModel(shift_sd_h=9, log_amp_sd=0.6, smooth_h=3, seed=5)
+    cal = E.calibrate(
+        r,
+        E.perturbed_features(r, SPEC, truth),
+        SPEC,
+        ErrorModel(),
+        n_seeds=1,
+        shift_grid=(0, 2),
+        amp_grid=(0.6,),
+        smooth_grid=(3.0,),
+    )
+    assert cal.params.shift_sd_h == 2
+    assert "shift_sd_h" in cal.at_edge
 
 
 def test_scaling_factors():

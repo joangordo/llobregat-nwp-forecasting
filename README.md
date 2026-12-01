@@ -34,6 +34,7 @@ Ridge with source selection, exactly as the reference). Only the inputs change:
 | **With rain** | observed rain with a forecast-like error | the **real forecast as issued** | what a real forecast adds (**the main result**) |
 | With rain, observed input | same model | observed rain | how much is lost to forecast error |
 | Oracle | observed rain | observed rain | the most any rainfall forecast could add (upper bound) |
+| Clean-trained, forecast input | observed rain | the real forecast | the other way of training the rain model |
 
 The headline numbers are the **difference with rain − without rain** at each lead time,
 with a 95 % block-bootstrap interval (blocks = months) and a Diebold–Mariano test, the
@@ -90,8 +91,24 @@ from 2018).
 **Features.** For each sub-basin with gauges (upper Llobregat, Cardener, Anoia, lower
 Llobregat), the rain expected in (t, t + w] for w = 1, 3, 6, 12, 24 h, the same for the
 whole basin, and the highest 30-min basin rain. A model for horizon h uses windows up to h:
-rain after t + h cannot change the flow at t + h. Source selection may drop any reference
-source but never the future rain, so the comparison measures what the forecast adds.
+rain after t + h cannot change the flow at t + h. The future rain goes through the same
+source selection as every other source (on the inner validation years): where it does not
+help, it is dropped from LightGBM and Ridge and the model falls back to the one without
+rain. The summary reports in how many folds it was kept at each horizon.
+
+**Evaluation details.** A warning episode starts when the flow crosses the warning threshold
+after at least 24 h below it (a crossing after a short dip is the same episode). The
+bootstrap uses monthly blocks for the whole record and weekly blocks for the as-issued
+subset, which only spans a few months. In the cross-validation, the as-issued rows (March–
+September 2024) are also the window where the error model is calibrated, so they are not
+independent; the summary says so.
+
+**Cross-validation, first run (December 2026).** With the forecast always kept, the model
+with rain improved +12 h and +24 h (ΔNSE +0.04 and +0.09, high-flow RMSE −7 and −12 m³/s)
+but was worse at +3 h. The calibrated error was at the top of the grid (timing error
+6 h): the 00/12 UTC IFS runs, used 7–19 h after their start, have almost no skill for the
+next 3–6 h of basin rain. Hence the selection of the future rain and the wider calibration
+grid (timing and smoothing up to 12 h).
 
 ## Quick start
 

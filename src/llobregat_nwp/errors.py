@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import itertools
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -88,6 +88,7 @@ class Calibration:
     target: dict[str, float]
     achieved: dict[str, float]
     table: pd.DataFrame
+    at_edge: list[str] = field(default_factory=list)  # parameters at the top of their grid
 
 
 def calibrate(
@@ -95,9 +96,9 @@ def calibrate(
     nwp_features: pd.DataFrame,
     spec: FeatureSpec,
     base: ErrorModel,
-    shift_grid=(0.0, 1.0, 2.0, 3.0, 4.0, 6.0),
-    amp_grid=(0.2, 0.4, 0.6, 0.8, 1.0, 1.2),
-    smooth_grid=(0.0, 3.0, 6.0),
+    shift_grid=(0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 9.0, 12.0),
+    amp_grid=(0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5),
+    smooth_grid=(0.0, 3.0, 6.0, 9.0, 12.0),
     n_seeds: int = 3,
 ) -> Calibration:
     """Choose the error parameters whose perturbed gauges err like the real forecasts.
@@ -133,8 +134,12 @@ def calibrate(
         update={k: float(best[k]) for k in ("shift_sd_h", "log_amp_sd", "smooth_h")}
     )
     achieved = {k: float(best[k]) for k in target}
+    grids = {"shift_sd_h": shift_grid, "log_amp_sd": amp_grid, "smooth_h": smooth_grid}
+    at_edge = [k for k, g in grids.items() if len(g) > 1 and float(best[k]) >= max(g)]
     log.info("error model: %s (distance %.3f)", params, best["distance"])
-    return Calibration(params, target, achieved, table)
+    if at_edge:
+        log.warning("At the top of its grid: %s. The optimum may lie beyond it.", at_edge)
+    return Calibration(params, target, achieved, table, at_edge)
 
 
 # --------------------------------------------------------------------------- #

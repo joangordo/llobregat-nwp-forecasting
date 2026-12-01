@@ -23,7 +23,13 @@ def holdout_run(tmp_path_factory, source, forecasts):
 def test_every_arm_is_scored_on_the_same_rows(holdout_run):
     _, _, pred = holdout_run
     keys = {k: set(g.index) for k, g in pred.groupby(["arm", "input"])}
-    assert set(keys) == {("no_rain", "none"), ("rain", "nwp"), ("rain", "obs"), ("oracle", "obs")}
+    assert set(keys) == {
+        ("no_rain", "none"),
+        ("rain", "nwp"),
+        ("rain", "obs"),
+        ("oracle", "obs"),
+        ("oracle", "nwp"),
+    }
     first = next(iter(keys.values()))
     assert all(v == first for v in keys.values())
 
@@ -82,3 +88,33 @@ def test_oracle_share_is_left_empty_when_the_oracle_gains_nothing():
     )
     out = evaluate._oracle_share(cmp)
     assert out["oracle_share_nse"].isna().all()
+
+
+def test_the_selection_decision_is_recorded(holdout_run):
+    _, out, _ = holdout_run
+    imp = pd.read_csv(out / "importance.csv")
+    assert "uses_future_rain" in imp
+    assert not imp.loc[imp["arm"] == "no_rain", "uses_future_rain"].any()
+
+
+def test_episodes_need_a_day_below_the_threshold():
+    idx = pd.date_range("2024-01-01", periods=200, freq="30min", tz="UTC")
+    q = pd.Series(10.0, index=idx)
+    q.iloc[60:70] = 100  # first episode, after 30 h below
+    q.iloc[75:80] = 100  # back above after a 2.5-h dip: same episode
+    q.iloc[140:150] = 100  # 30 h later: a new episode
+    starts = evaluate.episode_starts(q, 50, 0.5)
+    assert starts == [idx[60], idx[140]]
+    # Without 24 h of data below before it, the first crossing is not counted
+    assert evaluate.episode_starts(q.iloc[40:], 50, 0.5) == [idx[140]]
+
+
+def test_the_as_issued_rows_use_weekly_blocks(source, forecasts, tmp_path):
+    from llobregat_nwp import synthetic as S
+
+    cfg = S.synthetic_config(tmp_path, horizons=(6,), max_rounds=40, n_boot=30)
+    out = cfg.out_path / "cv"
+    X.run_set(source, cfg, forecasts, out, "cv")
+    cmp = evaluate.run(out, step_h=0.5, n_boot=30)["comparison"]
+    blocks = dict(zip(cmp["subset"], cmp["block"], strict=False))
+    assert blocks == {"all": "month", "as_issued": "week"}
