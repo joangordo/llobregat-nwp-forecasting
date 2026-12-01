@@ -179,6 +179,13 @@ def cmd_figures(args) -> None:
         print(f)
 
 
+def cmd_report(args) -> None:
+    from llobregat_nwp import report
+
+    cfg = _cfg(args)
+    print(report.build(cfg.out_path, cfg.path("docs")))
+
+
 def cmd_demo(args) -> None:
     from llobregat_nwp import evaluate, figures
     from llobregat_nwp import synthetic as S
@@ -243,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, fn in (("evaluate", cmd_evaluate), ("figures", cmd_figures)):
         s = add(name, fn, name)
         s.add_argument("--set", choices=("cv", "holdout"), required=True)
+    add("report", cmd_report, "copy the summaries and figures to docs/results.md")
     s = sub.add_parser("demo", help="whole pipeline on a synthetic basin")
     s.add_argument("--out", default="outputs/demo")
     s.add_argument("--horizons", nargs="*", type=float)

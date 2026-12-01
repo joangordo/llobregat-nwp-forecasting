@@ -1,6 +1,6 @@
 [project]
 name = "llobregat-nwp-forecasting"
-version = "0.1.0"
+version = "1.0.0"
 description = "Does a rainfall forecast improve streamflow forecasts for the Llobregat River? The reference model with and without numerical weather prediction rainfall"
 readme = "README.md"
 license = { text = "MIT" }

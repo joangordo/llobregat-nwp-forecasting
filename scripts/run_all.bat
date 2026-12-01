@@ -12,3 +12,4 @@ rem Only once everything above is final: the hold-out is evaluated ONCE
 uv run llobregat-nwp run --set holdout || exit /b 1
 uv run llobregat-nwp evaluate --set holdout || exit /b 1
 uv run llobregat-nwp figures --set holdout || exit /b 1
+uv run llobregat-nwp report || exit /b 1

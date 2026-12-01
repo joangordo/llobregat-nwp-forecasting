@@ -3,13 +3,14 @@
 Arms (same folds, same training years, same procedure; only the inputs change):
 
   no_rain   the reference model: what is known at time t
-  rain      + future rain. Trained on `training_input` (by default the observed rain with a
-            forecast-like error), tested with the REAL forecast as issued ("nwp") and,
-            to separate model and forecast error, with the observed rain ("obs")
-  oracle    + future rain, trained on the observed rain without error. Tested on the observed
-            rain ("obs"): the most a rainfall forecast could add (an upper bound, not an
-            operational result); and with the real forecast ("nwp"): the alternative way of
-            training, to compare with the forecast-like error of the rain arm
+  rain      + future rain, trained on `training_input` (the clean observed rain). Tested with
+            the REAL forecast as issued ("nwp": the main result) and with the observed rain
+            ("obs": the oracle, the most a rainfall forecast could add)
+  alt       + future rain, trained on `alternative_training_input` (the observed rain with
+            a forecast-like error), tested with the real forecast: the other way of training
+
+Below `future_rain_min_h` the rain models are not trained: their forecasts are those of the
+model without rain (the forecast has no skill at those lead times).
 
 All arms of a fold and horizon are scored on exactly the same rows: test rows with the
 current and future flow observed and with every input available.
@@ -179,10 +180,18 @@ def run_fold(
         arms = {
             "no_rain": (None, [("none", None)]),
             "rain": (cfg.training_input, [("nwp", nwp_test), ("obs", inp.obs)]),
-            "oracle": ("obs", [("obs", inp.obs), ("nwp", nwp_test)]),
         }
+        if cfg.alternative_training_input:
+            arms["alt"] = (cfg.alternative_training_input, [("nwp", nwp_test)])
+        with_rain = h >= cfg.future_rain_min_h - 1e-9
+        no_rain_pred = None
         for arm, (train_kind, tests) in arms.items():
             t0 = time.perf_counter()
+            if train_kind is not None and not with_rain:
+                # Below future_rain_min_h the model with rain IS the model without rain
+                for name, _ in tests:
+                    preds.append(base.assign(arm=arm, input=name, **no_rain_pred))
+                continue
             if train_kind is None:
                 X = ref
             else:
@@ -198,6 +207,8 @@ def run_fold(
                     else pd.concat([ref[rows], fr_test.loc[rows, fr_cols].astype(float)], axis=1)
                 )
                 p = model.predict(Xt, q_rows)
+                if train_kind is None:
+                    no_rain_pred = p
                 preds.append(base.assign(arm=arm, input=name, **p))
             used = uses_future_rain(model)
             imps.append(
@@ -277,6 +288,8 @@ def run_set(
         "fingerprint": fp,
         "source": src.name,
         "training_input": cfg.training_input,
+        "alternative_training_input": cfg.alternative_training_input,
+        "future_rain_min_h": cfg.future_rain_min_h,
         "main_model": cfg.main_model,
         "error_model": em.model_dump(),
         "subbasins": spec.subbasins,

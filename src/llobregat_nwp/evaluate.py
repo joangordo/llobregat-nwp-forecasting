@@ -30,17 +30,16 @@ KEY = ["arm", "input"]
 LABELS = {
     ("no_rain", "none"): "Without rain",
     ("rain", "nwp"): "With forecast rain",
-    ("rain", "obs"): "With rain, observed input",
-    ("oracle", "obs"): "Oracle (observed future rain)",
-    ("oracle", "nwp"): "Clean-trained, forecast input",
+    ("rain", "obs"): "Oracle (observed future rain)",
+    ("alt", "nwp"): "Trained with simulated error, forecast rain",
 }
-# Models that receive the real forecast: the two ways of training the rain model
-FORECAST_INPUT = (("rain", "nwp"), ("oracle", "nwp"))
+ORACLE = ("rain", "obs")
+# Models that receive the real forecast: the main one and the alternative training
+FORECAST_INPUT = (("rain", "nwp"), ("alt", "nwp"))
 COMPARISONS = (
     (("rain", "nwp"), ("no_rain", "none")),
-    (("oracle", "nwp"), ("no_rain", "none")),
-    (("rain", "obs"), ("no_rain", "none")),
-    (("oracle", "obs"), ("no_rain", "none")),
+    (("alt", "nwp"), ("no_rain", "none")),
+    (ORACLE, ("no_rain", "none")),
 )
 # Bootstrap blocks: calendar months for the whole record; ISO weeks for the as-issued rows,
 # which span only a few months (too few monthly blocks for a stable interval)
@@ -134,6 +133,20 @@ def compare(
                 m = _pair(df, a, b, h)
                 if len(m) < 50:
                     continue
+                if np.allclose(m["pred_a"], m["pred_b"]):
+                    # Below future_rain_min_h both are the model without rain
+                    rows.append(
+                        {
+                            "subset": subset,
+                            "h": h,
+                            "a": label(*a),
+                            "b": label(*b),
+                            "n": len(m),
+                            "same_model": True,
+                            "d_nse": 0.0,
+                        }
+                    )
+                    continue
                 blocks = m.index.strftime(block_fmt).to_numpy()
                 d_nse = block_bootstrap_diff(
                     nse,
@@ -152,6 +165,7 @@ def compare(
                     "a": label(*a),
                     "b": label(*b),
                     "n": len(m),
+                    "same_model": False,
                     "block": block_name,
                     "n_blocks": int(pd.Series(blocks).nunique()),
                     "nse_a": nse(m["obs"], m["pred_a"]),
@@ -203,7 +217,7 @@ def _oracle_share(cmp: pd.DataFrame) -> pd.DataFrame:
     """
     if cmp.empty:
         return cmp
-    oracle = label("oracle", "obs")
+    oracle = label(*ORACLE)
     reals = {label(*k) for k in FORECAST_INPUT}
     out = cmp.copy()
     out["oracle_share_nse"] = np.nan
@@ -347,7 +361,9 @@ def summary_text(sc: pd.DataFrame, cmp: pd.DataFrame, ls: pd.DataFrame, meta: di
         f"# With and without rain — {meta['set']}",
         "",
         f"Source: {meta['source']} · forecast: {meta['main_model']} · "
-        f"training input: {meta['training_input']} · fingerprint {meta['fingerprint']}",
+        f"training input: {meta['training_input']} (alternative: "
+        f"{meta.get('alternative_training_input')}) · future rain from "
+        f"+{meta.get('future_rain_min_h', 0):g} h · fingerprint {meta['fingerprint']}",
         "",
     ]
     for subset in sc["subset"].unique():
@@ -373,15 +389,22 @@ def summary_text(sc: pd.DataFrame, cmp: pd.DataFrame, ls: pd.DataFrame, meta: di
             c = cmp[(cmp["subset"] == subset) & (cmp["a"] == label(*key))]
             if c.empty:
                 continue
-            nb = int(c["n_blocks"].min()) if "n_blocks" in c else 0
+            diff = c[~c["same_model"].astype(bool)]
+            nb = int(diff["n_blocks"].min()) if len(diff) else 0
+            block = diff["block"].iloc[0] if len(diff) else "–"
             lines += [
-                f"{label(*key)} − without rain (95 % interval, bootstrap by {c['block'].iloc[0]}"
-                f", {nb} blocks):",
+                f"{label(*key)} − without rain (95 % interval, bootstrap by {block}, {nb} blocks):",
                 "",
                 "| | ΔNSE | ΔRMSE high flows (m³/s) | DM p | share of oracle gain |",
                 "|---|---|---|---|---|",
             ]
             for _, r in c.iterrows():
+                if r["same_model"]:
+                    lines.append(
+                        f"| +{r['h']:g} h | same model as without rain (no future "
+                        "rain at this lead time) | | | |"
+                    )
+                    continue
                 dr = (
                     (
                         f"{_fmt(r.get('d_rmse_high'), 2)} [{_fmt(r.get('d_rmse_high_low'), 2)}, "
@@ -405,7 +428,7 @@ def summary_text(sc: pd.DataFrame, cmp: pd.DataFrame, ls: pd.DataFrame, meta: di
             "|---|" + "---|" * len(u["horizons"]),
         ]
         for arm, vals in u["share"].items():
-            name = {"rain": "Trained with forecast-like error", "oracle": "Clean-trained"}.get(
+            name = {"rain": "With rain (clean training)", "alt": "Simulated-error training"}.get(
                 arm, arm
             )
             lines.append(f"| {name} | " + " | ".join(f"{v:.0%}" for v in vals) + " |")

@@ -23,13 +23,7 @@ def holdout_run(tmp_path_factory, source, forecasts):
 def test_every_arm_is_scored_on_the_same_rows(holdout_run):
     _, _, pred = holdout_run
     keys = {k: set(g.index) for k, g in pred.groupby(["arm", "input"])}
-    assert set(keys) == {
-        ("no_rain", "none"),
-        ("rain", "nwp"),
-        ("rain", "obs"),
-        ("oracle", "obs"),
-        ("oracle", "nwp"),
-    }
+    assert set(keys) == {("no_rain", "none"), ("rain", "nwp"), ("rain", "obs"), ("alt", "nwp")}
     first = next(iter(keys.values()))
     assert all(v == first for v in keys.values())
 
@@ -51,7 +45,7 @@ def test_rain_helps_where_it_should(holdout_run):
     _cfg, out, _ = holdout_run
     res = evaluate.run(out, step_h=0.5, n_boot=50)
     sc = res["scores"].set_index(["arm", "input"])
-    assert sc.loc[("oracle", "obs"), "nse"] > sc.loc[("no_rain", "none"), "nse"] + 0.05
+    assert sc.loc[("rain", "obs"), "nse"] > sc.loc[("no_rain", "none"), "nse"] + 0.05
     cmp = res["comparison"]
     row = cmp[cmp["a"] == evaluate.label("rain", "nwp")].iloc[0]
     assert np.isfinite(row["d_nse_low"]) and row["d_nse_low"] <= row["d_nse"] <= row["d_nse_high"]
@@ -118,3 +112,36 @@ def test_the_as_issued_rows_use_weekly_blocks(source, forecasts, tmp_path):
     cmp = evaluate.run(out, step_h=0.5, n_boot=30)["comparison"]
     blocks = dict(zip(cmp["subset"], cmp["block"], strict=False))
     assert blocks == {"all": "month", "as_issued": "week"}
+
+
+def test_below_the_minimum_lead_time_the_rain_model_is_the_model_without_rain(
+    source, forecasts, tmp_path
+):
+    from llobregat_nwp import synthetic as S
+
+    cfg = S.synthetic_config(tmp_path, horizons=(3, 6), max_rounds=40, n_boot=30)
+    cfg.future_rain_min_h = 6
+    out = cfg.out_path / "holdout"
+    pred = X.run_set(source, cfg, forecasts, out, "holdout")
+    p3 = pred[pred["h"] == 3].pivot_table(index="time", columns=["arm", "input"], values="pred")
+    for key in [("rain", "nwp"), ("rain", "obs"), ("alt", "nwp")]:
+        np.testing.assert_allclose(p3[key], p3[("no_rain", "none")])
+    p6 = pred[pred["h"] == 6].pivot_table(index="time", columns=["arm", "input"], values="pred")
+    assert not np.allclose(p6[("rain", "obs")], p6[("no_rain", "none")])
+    res = evaluate.run(out, step_h=0.5, n_boot=30)
+    same = res["comparison"].set_index(["h", "a"])["same_model"]
+    assert same.loc[(3, evaluate.label("rain", "nwp"))]
+    assert not same.loc[(6, evaluate.label("rain", "nwp"))]
+    assert "same model as without rain" in res["summary"]
+
+
+def test_report_collects_summaries_and_figures(holdout_run, tmp_path):
+    from llobregat_nwp import figures, report
+
+    cfg, out, _ = holdout_run
+    evaluate.run(out, step_h=0.5, n_boot=30)
+    figures.run(out, cfg.out_path / "figures")
+    md = report.build(cfg.out_path, tmp_path / "docs")
+    text = md.read_text(encoding="utf-8")
+    assert "## Hold-out" in text and "Not run yet" in text  # cv not run in this test
+    assert list((tmp_path / "docs" / "figures" / "results").glob("skill_by_horizon_holdout*.png"))

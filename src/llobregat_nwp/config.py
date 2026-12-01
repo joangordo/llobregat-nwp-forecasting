@@ -94,11 +94,15 @@ class NWPConfig(BaseModel):
     models: dict[str, NWPModel]
     main_model: str = "ecmwf_ifs"
     features: FeatureConfig = Field(default_factory=FeatureConfig)
-    # How the rain model sees the future during training (see README, "Design")
-    training_input: TrainingInput = "perturbed_obs"
+    # How the rain model sees the future rain during training (see README, "Design"):
+    # the main model and, optionally, an alternative trained another way
+    training_input: TrainingInput = "obs"
+    alternative_training_input: TrainingInput | None = "perturbed_obs"
+    # Below this lead time the rain model is the model without rain (no future rain)
+    future_rain_min_h: float = Field(6.0, ge=0)
     bias_correction: Literal["none", "scaling"] = "scaling"
     error_model: ErrorModel = Field(default_factory=ErrorModel)
-    keep_future_rain: bool = False  # True: source selection may not drop the future rain
+    keep_future_rain: bool = True  # False: the source selection may drop the future rain
     max_rounds: int = Field(3000, ge=10)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     root: Path = Field(default=Path("."), exclude=True)
@@ -107,6 +111,8 @@ class NWPConfig(BaseModel):
     def _check(self) -> NWPConfig:
         if self.main_model not in self.models:
             raise ValueError(f"main_model {self.main_model!r} is not in models")
+        if self.alternative_training_input == self.training_input:
+            raise ValueError("alternative_training_input must differ from training_input")
         if max(self.features.windows_h) < max(self.horizons_h):
             raise ValueError("The longest window must cover the longest horizon")
         if self.features.subbasins:

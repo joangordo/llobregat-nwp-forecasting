@@ -5,7 +5,7 @@ authors:
   - family-names: "Gordó Guardia"
     given-names: "Joan"
     affiliation: "Universitat de Barcelona"
-version: "0.1.0"
+version: "1.0.0"
 license: MIT
 repository-code: "https://github.com/joangordo/llobregat-nwp-forecasting"
 keywords:

@@ -72,11 +72,20 @@ features:
   subbasins: [alt_llobregat, cardener, anoia, baix_llobregat]
 
 # How the rain model sees the future rain when it is trained (see README, "Design"):
-#   perturbed_obs  observed gauge rain with a forecast-like error (default: the whole
-#                  2001-2023 record can be used, as in the model without rain)
-#   obs            observed gauge rain without error (this is the oracle model)
+#   obs            observed gauge rain, clean (main model: it is also the oracle when it
+#                  receives the observed rain at test time)
+#   perturbed_obs  observed gauge rain with a forecast-like error
 #   nwp            the archived forecasts themselves (stitched; only from 2018)
-training_input: perturbed_obs
+# Decided on the cross-validation 2020-2024 (December 2026), before the hold-out: the clean
+# model used the real forecast better than the one trained with simulated error, which is
+# kept as the alternative.
+training_input: obs
+alternative_training_input: perturbed_obs
+
+# Below this lead time the model with rain is the model without rain. The 00/12 UTC IFS runs,
+# used 7-19 h after their start, have no skill for the next 3-6 h of basin rain (calibration:
+# rank correlation -0.13 at 3 h, 0.09 at 6 h), and at +3 h not even the oracle improved.
+future_rain_min_h: 6
 
 # Forecast rain is rescaled to the gauges with a factor per sub-basin, fitted on the
 # training years of each fold (stitched forecasts against the gauges)
@@ -90,10 +99,10 @@ error_model:
   calibrate_start: "2024-03-14"   # first IFS run archived as issued
   calibrate_end: "2024-09-30"     # last day before the hold-out (October 2024)
 
-# false: the future rain goes through the source selection (inner validation years) like any
-# other source, so it is dropped at lead times where it does not help (cross-validation
-# 2020-2024 showed the forecast is mostly noise at 1-3 h). true: always kept.
-keep_future_rain: false
+# true: the future rain is always kept (from future_rain_min_h). With false it goes through
+# the source selection like any other source; in the cross-validation that selection was
+# unstable (kept useless rain at 1-3 h, dropped it in one fold at 24 h), so it is not used.
+keep_future_rain: true
 max_rounds: 3000
 
 evaluation:

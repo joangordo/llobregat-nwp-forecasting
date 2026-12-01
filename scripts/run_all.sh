@@ -16,3 +16,4 @@ uv run llobregat-nwp figures --set cv
 uv run llobregat-nwp run --set holdout
 uv run llobregat-nwp evaluate --set holdout
 uv run llobregat-nwp figures --set holdout
+uv run llobregat-nwp report
